@@ -1,36 +1,77 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# canvas
 
-## Getting Started
+Local-only Excalidraw-style infinite canvas. Single page, no backend, no auth, no sharing — every scene change is debounced (500 ms) into `localStorage` under the key `excalidraw-scene`.
 
-First, run the development server:
+## Stack
+
+- Next.js 16 (App Router, Turbopack default), React 19.2, TypeScript strict
+- `@excalidraw/excalidraw` 0.18 as the canvas engine (loaded via `next/dynamic` with `ssr: false`)
+- Tailwind CSS v4 for the toolbar chrome
+
+## Develop
 
 ```bash
-npm run dev
+npm install
+npm run dev          # Webpack-based dev server (recommended)
 # or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run dev:turbopack  # Turbopack — see note below
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open <http://localhost:3000>.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+> **Why `dev` defaults to Webpack:** Next 16 ships Turbopack as the default dev bundler. On macOS, when Turbopack processes Excalidraw's bundled CSS (which transitively pulls in 9 font families), it spawns a separate Node child per PostCSS invocation — easily 100+ short-lived processes on first compile, each printing the harmless `MallocStackLogging` libsystem warning at exit. The process flood is enough to freeze low-RAM Macs even though the warning itself is benign. Webpack runs loaders in-process and is unaffected. `npm run build` still uses Turbopack (one-shot batch build, no flood).
+>
+> The repo committed `package-lock.json` (npm). If you prefer pnpm, delete `package-lock.json` and run `pnpm install` (then commit `pnpm-lock.yaml`).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Build
 
-## Learn More
+```bash
+npm run build
+npm start
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Deploy to Vercel
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npx vercel        # first time, links the project
+npx vercel deploy # subsequent deploys
+# or
+npx vercel --prod
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+No environment variables required. No special config needed — Vercel autodetects Next.js.
 
-## Deploy on Vercel
+## Features
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- Full Excalidraw toolset (rectangle, ellipse, arrow, line, text, freedraw, eraser, …)
+- Auto-save per board to `localStorage` on every change, debounced 500 ms
+- Auto-load active board + saved library on mount
+- **Multi-board sidebar** (left edge, collapsible)
+  - `+ New` to create a board
+  - Single-click switches; double-click renames
+  - Hover row for duplicate (⧉) / delete (✕)
+  - Boards sort by most-recently-edited
+- **Local Libraries panel** — Excalidraw's built-in library drawer, with `libraryItems` persisted to `localStorage` so saved shapes and any installed library packs survive reloads
+- **Mermaid → Excalidraw** — open the hamburger menu → "Mermaid to Excalidraw"; runs purely client-side, no API key
+- Top-right toolbar:
+  - **Light/Dark** — toggles `theme` prop on Excalidraw
+  - **Export PNG** / **Export JSON** — filename uses the board name
+  - **Import** — load a `.excalidraw` file into the current board
+  - **Clear** — wipes only the current board (confirms first)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Storage layout
+
+| Key                         | Value                                                      |
+| --------------------------- | ---------------------------------------------------------- |
+| `excalidraw-boards`         | `{ activeId, boards: [{ id, name, updatedAt }] }`          |
+| `excalidraw-board-<id>`     | Per-board `{ elements, appState, files }`                  |
+| `excalidraw-library`        | Saved library items (shared across boards)                 |
+| `excalidraw-scene` (legacy) | Auto-migrated to a single board on first run, then deleted |
+
+## Why a single page
+
+Per task: one route (`/`), one component file (`app/page.tsx`). Multiple boards are intentionally unsupported — round-trip via Export/Import JSON if you need them.
+
+## Out of scope
+
+No accounts, no sync, no sharing, no API routes, no analytics. If you want any of that, this is the wrong starting point.

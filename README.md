@@ -1,12 +1,32 @@
 # canvas
 
-Local-only Excalidraw-style infinite canvas. Single page, no backend, no auth, no sharing — every scene change is debounced (500 ms) into `localStorage` under the key `excalidraw-scene`.
+Excalidraw-style infinite canvas with **per-user login** and **cloud-synced boards**. Sign in with an existing account and your boards follow you across browsers and devices. Scene changes are debounced (800 ms) and saved to MongoDB; only real content edits trigger a save (panning/zooming does not).
 
 ## Stack
 
 - Next.js 16 (App Router, Turbopack default), React 19.2, TypeScript strict
 - `@excalidraw/excalidraw` 0.18 as the canvas engine (loaded via `next/dynamic` with `ssr: false`)
 - Tailwind CSS v4 for the toolbar chrome
+- MongoDB (`mongodb` driver) for board storage
+- Sessions via `jose` (signed JWT in an httpOnly cookie); passwords verified with `bcryptjs`
+
+## Authentication & storage
+
+- **Login only** — authenticates against the existing `users` collection (email + bcrypt `passwordHash`). There is no self-signup.
+- Route protection lives in `proxy.ts` (Next 16's renamed middleware): unauthenticated requests to any app route are redirected to `/login`.
+- Boards are stored in a dedicated `excalidraw_boards` collection, one document per board, scoped by `userId`. No other collection is written to.
+- The Excalidraw **library** stays in `localStorage` (per browser); only boards sync.
+- On first login in a browser, any boards left in `localStorage` by the old local-only version are imported once and then removed locally (so refreshes don't re-import them).
+
+### Required environment variables (`.env.local`)
+
+```bash
+MONGODB_URI=mongodb+srv://...        # connection string
+MONGODB_DB=deployment-board          # database name (default: deployment-board)
+SESSION_SECRET=<32+ random chars>    # openssl rand -base64 32
+```
+
+`.env.local` is gitignored.
 
 ## Develop
 
@@ -39,39 +59,41 @@ npx vercel deploy # subsequent deploys
 npx vercel --prod
 ```
 
-No environment variables required. No special config needed — Vercel autodetects Next.js.
+Set `MONGODB_URI`, `MONGODB_DB`, and `SESSION_SECRET` in the Vercel project's environment variables. Vercel autodetects Next.js otherwise.
 
 ## Features
 
 - Full Excalidraw toolset (rectangle, ellipse, arrow, line, text, freedraw, eraser, …)
-- Auto-save per board to `localStorage` on every change, debounced 500 ms
-- Auto-load active board + saved library on mount
+- **Cloud auto-save** per board, debounced 800 ms — only real content edits save; opening/panning/zooming a board does not (so boards don't jump around the sidebar)
+- Best-effort flush on tab close/hide via a `keepalive` request
 - **Multi-board sidebar** (left edge, collapsible)
   - `+ New` to create a board
   - Single-click switches; double-click renames
   - Hover row for duplicate (⧉) / delete (✕)
-  - Boards sort by most-recently-edited
-- **Local Libraries panel** — Excalidraw's built-in library drawer, with `libraryItems` persisted to `localStorage` so saved shapes and any installed library packs survive reloads
-- **Mermaid → Excalidraw** — open the hamburger menu → "Mermaid to Excalidraw"; runs purely client-side, no API key
-- Top-right toolbar:
-  - **Light/Dark** — toggles `theme` prop on Excalidraw
-  - **Export PNG** / **Export JSON** — filename uses the board name
-  - **Import** — load a `.excalidraw` file into the current board
-  - **Clear** — wipes only the current board (confirms first)
+  - Boards sort by most-recently-edited; a sync indicator + account name + sign-out live in the footer
+- **Local Libraries panel** — Excalidraw's built-in library drawer, with `libraryItems` persisted to `localStorage`
+- **Mermaid → Excalidraw** — hamburger menu → "Mermaid to Excalidraw"; client-side, no API key
+- Bottom toolbar: Light/Dark, Export PNG, Export JSON, Import `.excalidraw`, Clear board
 
-### Storage layout
+### Data model
 
-| Key                         | Value                                                      |
-| --------------------------- | ---------------------------------------------------------- |
-| `excalidraw-boards`         | `{ activeId, boards: [{ id, name, updatedAt }] }`          |
-| `excalidraw-board-<id>`     | Per-board `{ elements, appState, files }`                  |
-| `excalidraw-library`        | Saved library items (shared across boards)                 |
-| `excalidraw-scene` (legacy) | Auto-migrated to a single board on first run, then deleted |
+`excalidraw_boards` collection, one document per board:
 
-## Why a single page
+```jsonc
+{ "_id": ObjectId, "userId": "<users._id>", "name": "Board 1",
+  "scene": { "elements": [...], "appState": {...}, "files": {...} },
+  "createdAt": Date, "updatedAt": Date }
+```
 
-Per task: one route (`/`), one component file (`app/page.tsx`). Multiple boards are intentionally unsupported — round-trip via Export/Import JSON if you need them.
+Browser-local keys: `excalidraw-library` (library items), `excalidraw-active-<userId>` (last open board), `excalidraw-migrated-<userId>` (one-time migration flag).
 
-## Out of scope
+## API routes
 
-No accounts, no sync, no sharing, no API routes, no analytics. If you want any of that, this is the wrong starting point.
+| Route                  | Methods            | Purpose                          |
+| ---------------------- | ------------------ | -------------------------------- |
+| `/api/auth/login`      | POST               | Verify credentials, set session  |
+| `/api/auth/logout`     | POST               | Clear session                    |
+| `/api/auth/me`         | GET                | Current user (401 if none)       |
+| `/api/boards`          | GET, POST          | List / create boards             |
+| `/api/boards/[id]`     | GET, PUT, DELETE   | Read / update / delete a board   |
+| `/api/boards/import`   | POST               | Bulk import (localStorage migration) |

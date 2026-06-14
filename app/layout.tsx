@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Canvas",
-  description: "Local-only Excalidraw-style infinite canvas.",
+  description: "Excalidraw-style infinite canvas with cloud-synced boards.",
 };
 
 export default function RootLayout({
